@@ -39,6 +39,7 @@ public:
     [[nodiscard]] const MultiCutFab& getCentroid () const;
     [[nodiscard]] const MultiCutFab& getBndryCent () const;
     [[nodiscard]] const MultiCutFab& getBndryArea () const;
+    //! Boundary normal MultiCutFab: unit vector in physical space pointing toward the covered part.
     [[nodiscard]] const MultiCutFab& getBndryNormal () const;
     [[nodiscard]] Array<const MultiCutFab*, AMREX_SPACEDIM> getAreaFrac () const;
     [[nodiscard]] Array<const MultiCutFab*, AMREX_SPACEDIM> getFaceCent () const;

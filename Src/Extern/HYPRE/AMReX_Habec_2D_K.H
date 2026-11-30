@@ -473,19 +473,24 @@ void habec_ijmat_eb (GpuArray<Real,9>& sten, Array4<Int> const& ncols,
         }
 
         if (beb) {
-            Real anorm = std::sqrt((apx(i,j,k) - apx(i+1,j,k))*(apx(i,j,k) - apx(i+1,j,k))
-                                 + (apy(i,j,k) - apy(i,j+1,k))*(apy(i,j,k) - apy(i,j+1,k)));
+            // Match mlebabeclap_adotx: EB length vector divided by dx
+            Real dapx = (apx(i,j,k) - apx(i+1,j,k))*(dx[1]/dx[0]);
+            Real dapy = (apy(i,j,k) - apy(i,j+1,k));
+            Real anorm = std::hypot(dapx, dapy);
 
             Real anorminv = Real(1.0)/anorm;
-            Real anrmx = (apx(i,j,k) - apx(i+1,j,k))*anorminv;
-            Real anrmy = (apy(i,j,k) - apy(i,j+1,k))*anorminv;
+            Real anrmx = dapx*anorminv;
+            Real anrmy = dapy*anorminv;
             Real sx   = std::copysign(Real(1.0),anrmx);
             Real sy   = std::copysign(Real(1.0),anrmy);
             Real bctx = bcen(i,j,k,0);
             Real bcty = bcen(i,j,k,1);
-            Real dg   = get_dx_eb(vfrc(i,j,k)) / amrex::max(std::abs(anrmx), std::abs(anrmy));
-            Real gx   = bctx - dg*anrmx;
-            Real gy   = bcty - dg*anrmy;
+            // g is displaced along the physical normal; dg is the physical distance
+            Real mx   = anrmx/dx[0];
+            Real my   = anrmy/dx[1];
+            Real dg   = get_dx_eb(vfrc(i,j,k)) / amrex::max(std::abs(mx), std::abs(my));
+            Real gx   = bctx - dg*mx;
+            Real gy   = bcty - dg*my;
             int ioff = -static_cast<int>(sx);
             int joff = -static_cast<int>(sy);
             Array1D<Real,0,3> phig1{Real(1.0) + gx*sx + gy*sy + gx*gy*sx*sy,
@@ -493,14 +498,17 @@ void habec_ijmat_eb (GpuArray<Real,9>& sten, Array4<Int> const& ncols,
                                                       - gy*sy - gx*gy*sx*sy,
                                                               + gx*gy*sx*sy};
 
+            Real ebarea = get_eb_area(ba(i,j,k), anrmx, anrmy, dx[1]/dx[0]);
             Array1D<Real,0,3> feb;
             for (int ii=0; ii<4; ii++){
-                feb(ii) = -phig1(ii) * (ba(i,j,k) * beb(i,j,k) / dg);
+                feb(ii) = -phig1(ii) * (ebarea * beb(i,j,k) / dg);
             }
-            mat_tmp(0   , 0  ) -= feb(0)*fac[0];
-            mat_tmp(ioff, 0  ) -= feb(1)*fac[0];
-            mat_tmp(0   ,joff) -= feb(2)*fac[0];
-            mat_tmp(ioff,joff) -= feb(3)*fac[0];
+            // sb*dx/(dx*dy), since ebarea is the EB length over dx
+            Real faceb = sb/dx[1];
+            mat_tmp(0   , 0  ) -= feb(0)*faceb;
+            mat_tmp(ioff, 0  ) -= feb(1)*faceb;
+            mat_tmp(0   ,joff) -= feb(2)*faceb;
+            mat_tmp(ioff,joff) -= feb(3)*faceb;
         }
 
         for (int jj=-1; jj<=1; jj++) {

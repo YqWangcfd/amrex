@@ -80,6 +80,10 @@ public:
 
     void apply (int amrlev, int mglev, MultiFab& out, MultiFab& in, BCMode bc_mode,
                 StateMode s_mode, const MLMGBndry* bndry=nullptr) const final;
+    void applyBC (int amrlev, int mglev, MultiFab& in, BCMode bc_mode, StateMode s_mode,
+                  const MLMGBndry* bndry=nullptr, bool skip_fillboundary=false) const final;
+    void smooth (int amrlev, int mglev, MultiFab& sol, const MultiFab& rhs,
+                 bool skip_fillboundary, int niter) const final;
     void compFlux (int amrlev, const Array<MultiFab*,AMREX_SPACEDIM>& fluxes,
                    MultiFab& sol, Location loc) const override;
 

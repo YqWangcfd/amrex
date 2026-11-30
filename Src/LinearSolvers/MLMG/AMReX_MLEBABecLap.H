@@ -74,7 +74,7 @@ public:
     bool isCrossStencil () const override { return false; }
 
     void applyBC (int amrlev, int mglev, MultiFab& in, BCMode bc_mode, StateMode s_mode,
-                          const MLMGBndry* bndry=nullptr, bool skip_fillboundary=false) const final;
+                          const MLMGBndry* bndry=nullptr, bool skip_fillboundary=false) const override;
     void apply (int amrlev, int mglev, MultiFab& out, MultiFab& in, BCMode bc_mode,
                         StateMode s_mode, const MLMGBndry* bndry=nullptr) const override;
     void compGrad (int amrlev, const Array<MultiFab*,AMREX_SPACEDIM>& grad,

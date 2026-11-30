@@ -1,5 +1,6 @@
 
 #include <AMReX_EB2_Level.H>
+#include <AMReX_EB2_Directional_C.H>
 #include <AMReX_IArrayBox.H>
 #include <AMReX_EB_chkpt_file.H>
 #include <algorithm>
@@ -83,15 +84,33 @@ Level::prepareForCoarsening (const Level& rhs, int max_grid_size, IntVect const&
 int
 Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
 {
+    return coarsenFromFineImpl(fineLevel,fill_boundary,IntVect(2),false);
+}
+
+int
+Level::coarsenFromFine (Level& fineLevel, bool fill_boundary, IntVect const& ratio)
+{
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(ratio[d] == 1 || ratio[d] == 2,
+            "EB2 directional refinement ratios must have components 1 or 2");
+    }
+    return coarsenFromFineImpl(fineLevel,fill_boundary,ratio,true);
+}
+
+int
+Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
+                           IntVect const& ratio, bool directional)
+{
     const BoxArray& fine_grids = fineLevel.m_grids;
     const BoxArray& fine_covered_grids = fineLevel.m_covered_grids;
     const DistributionMapping& fine_dmap = fineLevel.m_dmap;
-    m_grids = amrex::coarsen(fine_grids,2);
-    m_covered_grids = amrex::coarsen(fine_covered_grids, 2);
+    m_grids = amrex::coarsen(fine_grids,ratio);
+    m_covered_grids = amrex::coarsen(fine_covered_grids,ratio);
     m_dmap = fine_dmap;
 
-    if (! (fine_grids.coarsenable(2,2) &&
-           (fine_covered_grids.empty() || fine_covered_grids.coarsenable(2,2)))) {
+    int min_width = directional ? 1 : 2;
+    if (! (fine_grids.coarsenable(ratio,min_width) &&
+           (fine_covered_grids.empty() || fine_covered_grids.coarsenable(ratio,min_width)))) {
         return 1;
     }
 
@@ -114,14 +133,15 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
             amrex::LoopConcurrentOnCpu(ndbx,
             [=] (int i, int j, int k) noexcept
             {
-                crse(i,j,k) = fine(2*i,2*j,2*k);
+                crse(i,j,k) = fine(IntVect(AMREX_D_DECL(i,j,k))*ratio);
             });
 
             int tile_error = 0;
             amrex::LoopOnCpu(ccbx,
             [=,&tile_error] (int i, int j, int k) noexcept
             {
-                int ierror = check_mvmc(i,j,k,fine);
+                int ierror = directional ? check_directional_mvmc(i,j,k,ratio,fine)
+                    : check_mvmc(i,j,k,fine);
                 tile_error = std::max(tile_error,ierror);
             });
 
@@ -143,10 +163,11 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
             reduce_op.eval(ndbx, reduce_data,
             [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
             {
-                crse(i,j,k) = fine(2*i,2*j,2*k);
+                crse(i,j,k) = fine(IntVect(AMREX_D_DECL(i,j,k))*ratio);
                 int ierror;
                 if (ccbx.contains(IntVect{AMREX_D_DECL(i,j,k)})) {
-                    ierror = check_mvmc(i,j,k,fine);
+                    ierror = directional ? check_directional_mvmc(i,j,k,ratio,fine)
+                        : check_mvmc(i,j,k,fine);
                 } else {
                     ierror = 0;
                 }
@@ -253,6 +274,7 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
     }
 
     int error = 0;
+    const auto fine_dx = fineLevel.m_geom.CellSizeArray();
 
     if (Gpu::notInLaunchRegion())
     {
@@ -292,6 +314,7 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
                          auto const& fecy = f_edgecent[1].const_array(mfi);,
                          auto const& fecz = f_edgecent[2].const_array(mfi););
             auto const& fflag = f_cellflag.const_array(mfi);
+            auto const& fls = f_levelset.const_array(mfi);
 
             Box const& bx = mfi.validbox();
             Box const& ndgbx = mfi.grownnodaltilebox(-1,2);
@@ -301,7 +324,19 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
             [=,&tile_error] (int i, int j, int k) noexcept
             {
                 amrex::ignore_unused(j,k);
-                int ierr = coarsen_from_fine(AMREX_D_DECL(i,j,k), bx, 2,
+                int ierr;
+                if (directional) {
+                    ierr = coarsen_directional_geometry(i,j,k,bx,2,ratio,fine_dx,
+                        cvol,ccent,cba,cbc,cbn,
+                        {AMREX_D_DECL(capx,capy,capz)},
+                        {AMREX_D_DECL(cfcx,cfcy,cfcz)},
+                        {AMREX_D_DECL(cecx,cecy,cecz)},cflag,
+                        fvol,fcent,fba,fbc,fbn,
+                        {AMREX_D_DECL(fapx,fapy,fapz)},
+                        {AMREX_D_DECL(ffcx,ffcy,ffcz)},
+                        {AMREX_D_DECL(fecx,fecy,fecz)},fflag,fls);
+                } else {
+                    ierr = coarsen_from_fine(AMREX_D_DECL(i,j,k), bx, 2,
                                              cvol,ccent,cba,cbc,cbn,
                                              AMREX_D_DECL(capx,capy,capz),
                                              AMREX_D_DECL(cfcx,cfcy,cfcz),
@@ -311,6 +346,7 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
                                              AMREX_D_DECL(ffcx,ffcy,ffcz),
                                              AMREX_D_DECL(fecx,fecy,fecz),
                                              fflag);
+                }
                 tile_error = std::max(tile_error,ierr);
             });
 
@@ -356,6 +392,7 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
                          auto const& fecy = f_edgecent[1].const_array(mfi);,
                          auto const& fecz = f_edgecent[2].const_array(mfi););
             auto const& fflag = f_cellflag.const_array(mfi);
+            auto const& fls = f_levelset.const_array(mfi);
 
             Box const& bx = mfi.validbox();
             Box const& gbx = amrex::grow(bx,2);
@@ -365,7 +402,19 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
             [=] AMREX_GPU_DEVICE (int i, int j, int k) -> ReduceTuple
             {
                 amrex::ignore_unused(j,k);
-                int ierr = coarsen_from_fine(AMREX_D_DECL(i,j,k), bx, 2,
+                int ierr;
+                if (directional) {
+                    ierr = coarsen_directional_geometry(i,j,k,bx,2,ratio,fine_dx,
+                        cvol,ccent,cba,cbc,cbn,
+                        {AMREX_D_DECL(capx,capy,capz)},
+                        {AMREX_D_DECL(cfcx,cfcy,cfcz)},
+                        {AMREX_D_DECL(cecx,cecy,cecz)},cflag,
+                        fvol,fcent,fba,fbc,fbn,
+                        {AMREX_D_DECL(fapx,fapy,fapz)},
+                        {AMREX_D_DECL(ffcx,ffcy,ffcz)},
+                        {AMREX_D_DECL(fecx,fecy,fecz)},fflag,fls);
+                } else {
+                    ierr = coarsen_from_fine(AMREX_D_DECL(i,j,k), bx, 2,
                                              cvol,ccent,cba,cbc,cbn,
                                              AMREX_D_DECL(capx,capy,capz),
                                              AMREX_D_DECL(cfcx,cfcy,cfcz),
@@ -375,6 +424,7 @@ Level::coarsenFromFine (Level& fineLevel, bool fill_boundary)
                                              AMREX_D_DECL(ffcx,ffcy,ffcz),
                                              AMREX_D_DECL(fecx,fecy,fecz),
                                              fflag);
+                }
                 return {ierr};
             });
         }

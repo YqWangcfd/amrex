@@ -87,6 +87,7 @@ foreach(D IN LISTS AMReX_SPACEDIM)
        AMReX_EB2_${D}D_C.cpp
        AMReX_EB2_ND_C.cpp
        AMReX_EB2_C.H
+       AMReX_EB2_Directional_C.H
        AMReX_EB2_${D}D_C.H
        AMReX_EB_STL_utils.H
        AMReX_EB_STL_utils.cpp

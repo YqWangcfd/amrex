@@ -71,6 +71,7 @@ public:
 
 // public: // for cuda
     int coarsenFromFine (Level& fineLevel, bool fill_boundary);
+    int coarsenFromFine (Level& fineLevel, bool fill_boundary, IntVect const& ratio);
     void buildCellFlag ();
     void buildCutCellMask (Level const& fine_level);
 
@@ -100,6 +101,8 @@ protected:
 
 private:
     template <typename G> friend class GShopLevel;
+    int coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
+                             IntVect const& ratio, bool directional);
 
     // Need this function to work around a gcc bug.
     void setRegularLevel () {
@@ -118,6 +121,8 @@ public:
                 int ngrow, bool extend_domain_face, int num_crse_opt);
     GShopLevel (IndexSpace const* is, int ilev, int max_grid_size, int ngrow,
                 const Geometry& geom, GShopLevel<G>& fineLevel);
+    GShopLevel (IndexSpace const* is, int max_grid_size, const Geometry& geom,
+                GShopLevel<G>& fineLevel, IntVect const& ratio);
     GShopLevel (IndexSpace const* is, const Geometry& geom);
     void define_fine (G const& gshop, const Geometry& geom,
                       int max_grid_size, int ngrow, bool extend_domain_face, int num_crse_opt);
@@ -572,6 +577,31 @@ GShopLevel<G>::GShopLevel (IndexSpace const* is, int /*ilev*/, int max_grid_size
         fine_level_2.prepareForCoarsening(fineLevel, max_grid_size, amrex::scale(m_ngrow,2));
         int ierr = coarsenFromFine(fine_level_2, false);
         m_ok = (ierr == 0);
+    }
+}
+
+template <typename G>
+GShopLevel<G>::GShopLevel (IndexSpace const* is, int max_grid_size, const Geometry& geom,
+                           GShopLevel<G>& fineLevel, IntVect const& ratio)
+    : Level(is, geom)
+{
+    if (fineLevel.isAllRegular()) {
+        m_allregular = true;
+        m_ok = true;
+        return;
+    }
+    m_ngrow = amrex::coarsen(fineLevel.m_ngrow,ratio);
+    if (m_ngrow*ratio != fineLevel.m_ngrow) {
+        m_ngrow = IntVect::TheZeroVector();
+    }
+    bool aligned = fineLevel.m_grids.coarsenable(ratio,8)
+        && (fineLevel.m_covered_grids.empty() || fineLevel.m_covered_grids.coarsenable(ratio));
+    if (aligned) {
+        m_ok = coarsenFromFine(fineLevel,true,ratio) == 0;
+    } else {
+        Level aligned_fine(is,fineLevel.m_geom);
+        aligned_fine.prepareForCoarsening(fineLevel,std::max(2,(max_grid_size/2)*2),m_ngrow*ratio);
+        m_ok = coarsenFromFine(aligned_fine,false,ratio) == 0;
     }
 }
 

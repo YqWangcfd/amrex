@@ -75,6 +75,8 @@ public:
                    int required_coarsening_level, int max_coarsening_level,
                    int ngrow, bool build_coarse_level_by_coarsening,
                    bool extend_domain_face, int num_coarsen_opt);
+    IndexSpaceImp (const G& gshop, const Vector<Geometry>& geom,
+                   int ngrow, bool extend_domain_face, int num_coarsen_opt);
 
     IndexSpaceImp (IndexSpaceImp<G> const&) = delete;
     IndexSpaceImp (IndexSpaceImp<G> &&) = delete;
@@ -126,6 +128,20 @@ Build (const G& gshop, const Geometry& geom,
                                           ngrow, build_coarse_level_by_coarsening,
                                           extend_domain_face,
                                           num_coarsen_opt));
+} // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
+
+// Build the finest geometry once, then conservatively aggregate the supplied
+// Cartesian hierarchy (finest to coarsest).  Each ratio component is 1 or 2.
+// Curved EB scalar area and area-weighted centroids are preserved; the unit
+// normal represents the oriented area vector obtained from the apertures.
+template <typename G>
+void
+Build (const G& gshop, const Vector<Geometry>& geom,
+       int ngrow = 4, bool extend_domain_face = ExtendDomainFace(),
+       int num_coarsen_opt = NumCoarsenOpt())
+{
+    BL_PROFILE("EB2::Initialize()-directional");
+    IndexSpace::push(new IndexSpaceImp<G>(gshop,geom,ngrow,extend_domain_face,num_coarsen_opt));
 } // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 void Build (const Geometry& geom,

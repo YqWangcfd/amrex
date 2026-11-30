@@ -64,10 +64,66 @@ IndexSpaceImp<G>::IndexSpaceImp (const G& gshop, const Geometry& geom,
 
 
 template <typename G>
+IndexSpaceImp<G>::IndexSpaceImp (const G& gshop, const Vector<Geometry>& geom,
+                                 int ngrow, bool extend_domain_face, int num_coarsen_opt)
+    : m_gshop(gshop), m_build_coarse_level_by_coarsening(true),
+      m_extend_domain_face(extend_domain_face), m_num_coarsen_opt(num_coarsen_opt)
+{
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(!geom.empty(),"EB2::Build: geometry hierarchy is empty");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geom.size() <= 31,"EB2::Build: too many geometry levels");
+    Vector<IntVect> ratios;
+    for (int lev = 0; lev < int(geom.size()); ++lev) {
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(geom[lev].IsCartesian(),
+                                        "EB2 directional geometry requires Cartesian coordinates");
+        if (lev == 0) { continue; }
+        IntVect ratio(1);
+        bool refined = false;
+        for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+            int nf = geom[lev-1].Domain().length(d);
+            int nc = geom[lev].Domain().length(d);
+            ratio[d] = nf/nc;
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(nf == nc*ratio[d] &&
+                                            (ratio[d] == 1 || ratio[d] == 2),
+                                            "EB2 directional refinement ratios must have components 1 or 2");
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                geom[lev].ProbLo(d) == geom[0].ProbLo(d) &&
+                geom[lev].ProbHi(d) == geom[0].ProbHi(d) &&
+                geom[lev].isPeriodic(d) == geom[0].isPeriodic(d),
+                "EB2 directional levels must share their physical domain and periodicity");
+            refined = refined || ratio[d] == 2;
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(refined &&
+            geom[lev-1].Domain().coarsenable(ratio) &&
+            amrex::coarsen(geom[lev-1].Domain(),ratio) == geom[lev].Domain(),
+            "EB2 directional geometry domains must form an aligned finest-to-coarsest hierarchy");
+        ratios.push_back(ratio);
+    }
+    m_gslevel.reserve(geom.size());
+    int finest_ngrow = std::max(ngrow,0);
+    for (int lev = 1; lev < int(geom.size()); ++lev) { finest_ngrow *= 2; }
+    m_gslevel.emplace_back(this,gshop,geom[0],EB2::max_grid_size,finest_ngrow,
+                           extend_domain_face,num_coarsen_opt);
+    m_geom.push_back(geom[0]);
+    m_domain.push_back(geom[0].Domain());
+    m_ngrow.push_back(finest_ngrow);
+    for (int lev = 1; lev < int(geom.size()); ++lev) {
+        m_gslevel.emplace_back(this,EB2::max_grid_size,geom[lev],m_gslevel[lev-1],ratios[lev-1]);
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_gslevel.back().isOK(),
+            "EB2 directional coarsening failed: the coarse geometry is not single-valued");
+        m_geom.push_back(geom[lev]);
+        m_domain.push_back(geom[lev].Domain());
+        m_ngrow.push_back(m_gslevel.back().nGrowVect().min());
+    }
+}
+
+
+template <typename G>
 const Level&
 IndexSpaceImp<G>::getLevel (const Geometry& geom) const
 {
     auto it = std::find(std::begin(m_domain), std::end(m_domain), geom.Domain());
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(it != m_domain.end(),
+                                     "IndexSpaceImp::getLevel: geometry domain not found");
     int i = std::distance(m_domain.begin(), it);
     return m_gslevel[i];
 }
@@ -77,6 +133,8 @@ const Geometry&
 IndexSpaceImp<G>::getGeometry (const Box& dom) const
 {
     auto it = std::find(std::begin(m_domain), std::end(m_domain), dom);
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(it != m_domain.end(),
+                                     "IndexSpaceImp::getGeometry: geometry domain not found");
     int i = std::distance(m_domain.begin(), it);
     return m_geom[i];
 }

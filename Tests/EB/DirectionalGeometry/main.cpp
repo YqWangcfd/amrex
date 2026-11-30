@@ -119,8 +119,20 @@ void check_cell_aggregation(Checks& checks, Data const& fine, Data const& coarse
         }
         if (ca > Real(0)) {
             Real norm2 = 0;
+            Real vector_norm2 = 0;
             for (int d = 0; d < AMREX_SPACEDIM; ++d) { norm2 += coarse.normal(c,d)*coarse.normal(c,d); }
+            for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                Real const component = coarse.area_vector(c,d);
+                vector_norm2 += component * component;
+            }
             checks.near("physical normal length", norm2, Real(1));
+            if (vector_norm2 > Real(0)) {
+                Real const vector_norm = std::sqrt(vector_norm2);
+                for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+                    checks.near("physical normal direction", coarse.normal(c,d),
+                                coarse.area_vector(c,d) / vector_norm);
+                }
+            }
         }
     }
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {

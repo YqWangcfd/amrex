@@ -33,5 +33,8 @@ foreach(dim IN LISTS AMReX_SPACEDIM)
         target_compile_features(${test_target} PRIVATE cxx_std_17)
         target_link_libraries(${test_target} PRIVATE AMReX::amrex_${dim}d)
         add_test(NAME EB_DirectionalGeometry_${dim}d COMMAND ${test_target})
+        add_test(NAME EB_DirectionalRejection_${dim}d
+            COMMAND ${CMAKE_COMMAND} "-DEXECUTABLE=$<TARGET_FILE:${test_target}>"
+                -P "${CMAKE_CURRENT_LIST_DIR}/expect_rejection.cmake")
     endif()
 endforeach()

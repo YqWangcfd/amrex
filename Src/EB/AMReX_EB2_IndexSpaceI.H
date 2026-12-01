@@ -108,8 +108,10 @@ IndexSpaceImp<G>::IndexSpaceImp (const G& gshop, const Vector<Geometry>& geom,
     m_ngrow.push_back(finest_ngrow);
     for (int lev = 1; lev < int(geom.size()); ++lev) {
         m_gslevel.emplace_back(this,EB2::max_grid_size,geom[lev],m_gslevel[lev-1],ratios[lev-1]);
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(m_gslevel.back().isOK(),
-            "EB2 directional coarsening failed: the coarse geometry is not single-valued");
+        if (!m_gslevel.back().isOK()) {
+            amrex::Abort("EB2 directional coarsening failed at hierarchy level "+std::to_string(lev)+
+                " (finest=0): the coarse geometry is not single-valued or the grids are not aligned");
+        }
         m_geom.push_back(geom[lev]);
         m_domain.push_back(geom[lev].Domain());
         m_ngrow.push_back(m_gslevel.back().nGrowVect().min());

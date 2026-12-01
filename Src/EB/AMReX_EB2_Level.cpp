@@ -7,6 +7,41 @@
 
 namespace amrex::EB2 {
 
+namespace {
+constexpr Long no_directional_failure = std::numeric_limits<Long>::max();
+
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+Long directional_failure_key (int error, int i, int j, int k, Box const& box) noexcept
+{
+    return error == 0 ? no_directional_failure
+        : 8*box.index(IntVect(AMREX_D_DECL(i,j,k)))+error;
+}
+
+void report_directional_failure (Long failure, Box const& box,
+                                 IntVect const& ratio, Geometry const& geom)
+{
+    const char* reason = "unknown geometry error";
+    switch (failure%8) {
+    case directional_multiple_edge_cuts: reason = "multiple crossings on a coarse edge"; break;
+    case directional_multiple_face_cuts: reason = "multiple cuts on a coarse face"; break;
+    case directional_ambiguous_vertices: reason = "ambiguous coarse vertex topology"; break;
+    case directional_unsupported_child: reason = "a fine child is not single-valued"; break;
+    case directional_vanishing_boundary: reason = "zero boundary area or oriented area vector"; break;
+    case directional_disconnected_fluid: reason = "disconnected fluid children"; break;
+    case directional_disconnected_solid: reason = "disconnected solid children"; break;
+    }
+    IntVect cell = box.atOffset(failure/8);
+    auto out = amrex::Print();
+    out << "EB2 directional coarsening: ratio=" << ratio << ", coarse_cell=" << cell
+        << ", physical_bounds=";
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+        Real lo = geom.ProbLo(d)+(cell[d]-geom.Domain().smallEnd(d))*geom.CellSize(d);
+        out << (d == 0 ? "[" : " x [") << lo << ',' << lo+geom.CellSize(d) << ']';
+    }
+    out << ", reason=" << reason << '\n';
+}
+}
+
 void
 Level::prepareForCoarsening (const Level& rhs, int max_grid_size, IntVect const& ngrow)
 {
@@ -111,17 +146,23 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
     int min_width = directional ? 1 : 2;
     if (! (fine_grids.coarsenable(ratio,min_width) &&
            (fine_covered_grids.empty() || fine_covered_grids.coarsenable(ratio,min_width)))) {
+        if (directional) {
+            amrex::Print() << "EB2 directional coarsening: ratio=" << ratio
+                           << ", reason=fine grid boxes are not aligned with the coarse grid\n";
+        }
         return 1;
     }
 
     auto const& f_levelset = fineLevel.m_levelset;
     m_levelset.define(amrex::convert(m_grids,IntVect::TheNodeVector()), m_dmap, 1, 0);
     int mvmc_error = 0;
+    const Box diagnostic_box = m_grids.minimalBox();
+    Long first_failure = no_directional_failure;
 
     if (Gpu::notInLaunchRegion())
     {
 #ifdef AMREX_USE_OMP
-#pragma omp parallel reduction(max:mvmc_error)
+#pragma omp parallel reduction(max:mvmc_error) reduction(min:first_failure)
 #endif
         for (MFIter mfi(m_levelset,true); mfi.isValid(); ++mfi)
         {
@@ -137,21 +178,27 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
             });
 
             int tile_error = 0;
+            Long tile_failure = no_directional_failure;
             amrex::LoopOnCpu(ccbx,
-            [=,&tile_error] (int i, int j, int k) noexcept
+            [=,&tile_error,&tile_failure] (int i, int j, int k) noexcept
             {
                 int ierror = directional ? check_directional_mvmc(i,j,k,ratio,fine)
                     : check_mvmc(i,j,k,fine);
                 tile_error = std::max(tile_error,ierror);
+                if (directional) {
+                    tile_failure = std::min(tile_failure,
+                        directional_failure_key(ierror,i,j,k,diagnostic_box));
+                }
             });
 
             mvmc_error = std::max(mvmc_error, tile_error);
+            first_failure = std::min(first_failure,tile_failure);
         }
     }
     else
     {
-        ReduceOps<ReduceOpMax> reduce_op;
-        ReduceData<int> reduce_data(reduce_op);
+        ReduceOps<ReduceOpMax,ReduceOpMin> reduce_op;
+        ReduceData<int,Long> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
 
         for (MFIter mfi(m_levelset); mfi.isValid(); ++mfi)
@@ -171,11 +218,14 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
                 } else {
                     ierror = 0;
                 }
-                return {ierror};
+                Long failure = directional ? directional_failure_key(ierror,i,j,k,diagnostic_box)
+                                           : no_directional_failure;
+                return {ierror,failure};
             });
         }
         ReduceTuple rv = reduce_data.value(reduce_op);
         mvmc_error = amrex::max(0, amrex::get<0>(rv));
+        first_failure = amrex::get<1>(rv);
     }
 
     {
@@ -183,7 +233,13 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
         ParallelDescriptor::ReduceBoolOr(b);
         mvmc_error = b;
     }
-    if (mvmc_error) { return mvmc_error; }
+    if (mvmc_error) {
+        if (directional) {
+            ParallelDescriptor::ReduceLongMin(first_failure);
+            report_directional_failure(first_failure,diagnostic_box,ratio,m_geom);
+        }
+        return mvmc_error;
+    }
 
     const int ng = 2;
     m_cellflag.define(m_grids, m_dmap, 1, ng);
@@ -279,7 +335,7 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
     if (Gpu::notInLaunchRegion())
     {
 #ifdef AMREX_USE_OMP
-#pragma omp parallel reduction(max:error)
+#pragma omp parallel reduction(max:error) reduction(min:first_failure)
 #endif
         for (MFIter mfi(m_volfrac,true); mfi.isValid(); ++mfi)
         {
@@ -320,8 +376,9 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
             Box const& ndgbx = mfi.grownnodaltilebox(-1,2);
 
             int tile_error = 0;
+            Long tile_failure = no_directional_failure;
             amrex::LoopOnCpu(ndgbx,
-            [=,&tile_error] (int i, int j, int k) noexcept
+            [=,&tile_error,&tile_failure] (int i, int j, int k) noexcept
             {
                 amrex::ignore_unused(j,k);
                 int ierr;
@@ -348,15 +405,20 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
                                              fflag);
                 }
                 tile_error = std::max(tile_error,ierr);
+                if (directional) {
+                    tile_failure = std::min(tile_failure,
+                        directional_failure_key(ierr,i,j,k,diagnostic_box));
+                }
             });
 
             error = std::max(error,tile_error);
+            first_failure = std::min(first_failure,tile_failure);
         }
     }
     else
     {
-        ReduceOps<ReduceOpMax> reduce_op;
-        ReduceData<int> reduce_data(reduce_op);
+        ReduceOps<ReduceOpMax,ReduceOpMin> reduce_op;
+        ReduceData<int,Long> reduce_data(reduce_op);
         using ReduceTuple = typename decltype(reduce_data)::Type;
 
         for (MFIter mfi(m_volfrac); mfi.isValid(); ++mfi)
@@ -425,12 +487,15 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
                                              AMREX_D_DECL(fecx,fecy,fecz),
                                              fflag);
                 }
-                return {ierr};
+                Long failure = directional ? directional_failure_key(ierr,i,j,k,diagnostic_box)
+                                           : no_directional_failure;
+                return {ierr,failure};
             });
         }
 
         ReduceTuple rv = reduce_data.value(reduce_op);
         error = amrex::max(0, amrex::get<0>(rv));
+        first_failure = amrex::get<1>(rv);
     }
 
     {
@@ -441,6 +506,9 @@ Level::coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
 
     if (!error) {
         buildCellFlag();
+    } else if (directional) {
+        ParallelDescriptor::ReduceLongMin(first_failure);
+        report_directional_failure(first_failure,diagnostic_box,ratio,m_geom);
     }
 
     return error;

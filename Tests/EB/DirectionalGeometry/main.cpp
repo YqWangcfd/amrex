@@ -2,6 +2,7 @@
 #include <AMReX_BoxIterator.H>
 #include <AMReX_EB2.H>
 #include <AMReX_EB2_IF_Plane.H>
+#include <AMReX_EB2_IF_Box.H>
 #include <AMReX_EB2_IF_Sphere.H>
 #include <AMReX_EBFabFactory.H>
 #include <AMReX_MultiCutFab.H>
@@ -217,6 +218,21 @@ int main(int argc, char* argv[]) {
     amrex::Initialize(argc,argv);
     int failures = 0;
     {
+        bool reject_edge = false;
+        ParmParse("test").query("reject_edge",reject_edge);
+        if (reject_edge) {
+            RealBox physical({AMREX_D_DECL(0.0,0.0,0.0)},
+                             {AMREX_D_DECL(1.0,1.0,1.0)});
+            Array<int,AMREX_SPACEDIM> periodic{};
+            Geometry fine(Box(IntVect(0),IntVect(15)),&physical,0,periodic.data());
+            IntVect ratio(1); ratio[0] = 2;
+            // The fine node x=7/16 lies inside the slab, whereas its two
+            // coarse-edge endpoints lie in fluid.  Both fine cuts are valid.
+            EB2::BoxIF slab({AMREX_D_DECL(.41,-1.0,-1.0)},
+                            {AMREX_D_DECL(.46,2.0,2.0)},false);
+            EB2::Build(EB2::makeShop(slab),Vector<Geometry>{fine,amrex::coarsen(fine,ratio)},4);
+            Abort("Unresolved coarse edge was accepted");
+        }
         Checks checks;
         EB2::PlaneIF const plane({AMREX_D_DECL(Real(.04),Real(0),Real(0))},
                                   {AMREX_D_DECL(Real(1),Real(1),Real(1))});

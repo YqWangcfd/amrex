@@ -5,6 +5,16 @@
 
 namespace amrex::EB2 {
 
+enum DirectionalCoarseningError : int {
+    directional_multiple_edge_cuts = 1,
+    directional_multiple_face_cuts = 2,
+    directional_ambiguous_vertices = 3,
+    directional_unsupported_child = 4,
+    directional_vanishing_boundary = 5,
+    directional_disconnected_fluid = 6,
+    directional_disconnected_solid = 7
+};
+
 // The directional hierarchy aggregates geometry in physical units.  In
 // particular, the scalar EB area and its oriented area vector are distinct
 // for a curved surface; the latter is obtained from the face apertures.
@@ -55,12 +65,12 @@ int check_directional_mvmc (int i, int j, int k, IntVect const& ratio,
     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
         for (int m = 0; m < (1 << (AMREX_SPACEDIM-1)); ++m) {
             cuts[d][m] = directional_edge_cuts(base,d,m,ratio,ls);
-            if (cuts[d][m] > 1) { return 1; }
+            if (cuts[d][m] > 1) { return directional_multiple_edge_cuts; }
             total += cuts[d][m];
         }
     }
 #if (AMREX_SPACEDIM == 2)
-    return total != 0 && total != 2;
+    return total != 0 && total != 2 ? directional_multiple_face_cuts : 0;
 #else
     int cut_faces = 0;
     for (int d = 0; d < 3; ++d) {
@@ -76,7 +86,7 @@ int check_directional_mvmc (int i, int j, int k, IntVect const& ratio,
                     if (((m >> bit) & 1) == side) { n += cuts[e][m]; }
                 }
             }
-            if (n != 0 && n != 2) { return 1; }
+            if (n != 0 && n != 2) { return directional_multiple_face_cuts; }
             cut_faces += (n == 2);
         }
     }
@@ -87,7 +97,7 @@ int check_directional_mvmc (int i, int j, int k, IntVect const& ratio,
             for (int d = 0; d < 3; ++d) { p[d] += ((m >> d) & 1)*ratio[d]; }
             nfluid += ls(p) < 0.0_rt;
         }
-        if (nfluid != 4) { return 1; }
+        if (nfluid != 4) { return directional_ambiguous_vertices; }
     }
     return 0;
 #endif
@@ -147,7 +157,7 @@ int coarsen_directional_geometry (int i, int j, int k, Box const& bx, int ngrow,
                 fluid[id] = !flag.isCovered();
                 solid[id] = !flag.isRegular();
                 if (!flag.isRegular() && !flag.isCovered() && !flag.isSingleValued()) {
-                    error = 1;
+                    error = directional_unsupported_child;
                 }
                 Real vf = fvol(p);
                 volume += vf;
@@ -198,7 +208,7 @@ int coarsen_directional_geometry (int i, int j, int k, Box const& bx, int ngrow,
                 for (int d = 0; d < AMREX_SPACEDIM; ++d) { norm += surface[d]*surface[d]; }
                 norm = std::sqrt(norm);
                 if (norm == 0.0_rt || area == 0.0_rt) {
-                    error = 1; // Enclosed or unresolved surface, not a single cut.
+                    error = directional_vanishing_boundary;
                 } else {
                     for (int d = 0; d < AMREX_SPACEDIM; ++d) {
                         normal[d] = surface[d]/norm;
@@ -241,7 +251,10 @@ int coarsen_directional_geometry (int i, int j, int k, Box const& bx, int ngrow,
                         }
                     }
                     for (int id = 0; id < ncells; ++id) {
-                        if ((phase == 0 ? fluid[id] : solid[id]) && !seen[id]) { error = 1; }
+                        if ((phase == 0 ? fluid[id] : solid[id]) && !seen[id]) {
+                            error = phase == 0 ? directional_disconnected_fluid
+                                               : directional_disconnected_solid;
+                        }
                     }
                 }
             }

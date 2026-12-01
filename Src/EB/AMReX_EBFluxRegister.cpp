@@ -338,6 +338,9 @@ EBFluxRegister::Reflux (MultiFab& crse_state, const amrex::MultiFab& crse_vfrac,
         auto const& flags = factory.getMultiEBCellFlagFab();
 
         const Box& gdomain = m_crse_geom.growPeriodicDomain(1);
+        // A periodic source image at -1 or N can redistribute toward a
+        // second image layer when its neighbor weights are normalized.
+        const Box& redistribution_domain = m_crse_geom.growPeriodicDomain(2);
 
         MFItInfo info;
         if (Gpu::notInLaunchRegion()) { info.EnableTiling().SetDynamic(true); }
@@ -369,7 +372,8 @@ EBFluxRegister::Reflux (MultiFab& crse_state, const amrex::MultiFab& crse_vfrac,
                         Array4<Real const> const& cvol = crse_vfrac.const_array(mfi);
                         AMREX_HOST_DEVICE_FOR_4D(bxg1, numcomp, i, j, k, n,
                         {
-                             eb_rereflux_from_crse(i,j,k,n,bx,dfab,sfab,amrflag,ebflagarr,cvol);
+                             eb_rereflux_from_crse(i,j,k,n,bx,redistribution_domain,
+                                                  dfab,sfab,amrflag,ebflagarr,cvol);
                         });
                     }
                 }

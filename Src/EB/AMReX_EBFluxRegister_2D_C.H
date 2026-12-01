@@ -148,7 +148,8 @@ void eb_flux_reg_fineadd_dm (int i, int j, int k, int n, Box const& dmbx, Array4
 }
 
 AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-void eb_rereflux_from_crse (int i, int j, int k, int n, Box const& bx, Array4<Real> const& d,
+void eb_rereflux_from_crse (int i, int j, int k, int n, Box const& bx, Box const& domain,
+                            Array4<Real> const& d,
                             Array4<Real const> const& s, Array4<int const> const& amrflg,
                             Array4<EBCellFlag const> const& ebflg, Array4<Real const> const& vfrac)
 {
@@ -165,22 +166,25 @@ void eb_rereflux_from_crse (int i, int j, int k, int n, Box const& bx, Array4<Re
         else if (flag.isSingleValued())
         {
             Real dm = s(i,j,k,n) * vfrac(i,j,k);
-            if (bx.contains(IntVect(i,j))) {
-                HostDevice::Atomic::Add(d.ptr(i,j,k,n), dm);
-            }
-
             Real wtot = Real(0.0);
             for (int jj = -1; jj <= 1; ++jj) {
             for (int ii = -1; ii <= 1; ++ii) {
-                if ((ii != 0 || jj != 0) && flag.isConnected(ii,jj,0)) {
+                // Physical boundary ghosts cannot receive redistributed mass.
+                // The supplied domain includes the periodic image cells.
+                if ((ii != 0 || jj != 0) && flag.isConnected(ii,jj,0)
+                    && domain.contains(IntVect(i+ii,j+jj))) {
                     wtot += vfrac(i+ii,j+jj,k);
                 }
             }}
 
-            Real drho = dm * ((Real(1.0)-vfrac(i,j,k))/wtot);
+            if (bx.contains(IntVect(i,j))) {
+                HostDevice::Atomic::Add(d.ptr(i,j,k,n), wtot > Real(0.0) ? dm : s(i,j,k,n));
+            }
+            Real drho = wtot > Real(0.0) ? dm * ((Real(1.0)-vfrac(i,j,k))/wtot) : Real(0.0);
             for (int jj = -1; jj <= 1; ++jj) {
             for (int ii = -1; ii <= 1; ++ii) {
-                if ((ii != 0 || jj != 0) && flag.isConnected(ii,jj,0)) {
+                if ((ii != 0 || jj != 0) && flag.isConnected(ii,jj,0)
+                    && domain.contains(IntVect(i+ii,j+jj))) {
                     if (bx.contains(IntVect(i+ii,j+jj))) {
                         HostDevice::Atomic::Add(d.ptr(i+ii,j+jj,k,n), drho);
                     }

@@ -1859,6 +1859,9 @@ FillPatchNLevels (MF& mf, int level, const IntVect& nghost, Real time,
             for (auto const* p : fmf) {
                 fmf_raii.emplace_back(*p,  amrex::make_alias, scomp, ncomp);
             }
+            for (int i = 0, n = int(fmf.size()); i < n; ++i) {
+                fmf[i] = &fmf_raii[i];
+            }
         }
 
         detail::FillPatchTwoLevels_doit(mf, nghost, time,

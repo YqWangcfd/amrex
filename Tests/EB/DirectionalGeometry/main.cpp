@@ -188,6 +188,36 @@ void check_simplex(Checks& checks, Data const& data, Real intercept) {
     }
 }
 
+void check_aligned_boundary(Checks& checks) {
+    RealBox physical({AMREX_D_DECL(0.0,0.0,0.0)},
+                     {AMREX_D_DECL(1.0,1.0,1.0)});
+    Array<int,AMREX_SPACEDIM> periodic{};
+    Geometry fine(Box(IntVect(0),IntVect(15)),&physical,0,periodic.data());
+    IntVect ratio(1); ratio[1] = 2;
+    Geometry coarse = amrex::coarsen(fine,ratio);
+    EB2::PlaneIF plane({AMREX_D_DECL(.5,0.0,0.0)},
+                       {AMREX_D_DECL(1.0,0.0,0.0)});
+    EB2::Build(EB2::makeShop(plane),Vector<Geometry>{fine,coarse},4);
+    {
+        Data f(fine,4), c(coarse,4);
+        int zero_solid_children = 0;
+        Real fluid_volume = 0, area = 0;
+        for (BoxIterator bit(fine.Domain()); bit.ok(); ++bit) {
+            auto const cell = bit();
+            Real const a = f.boundary_area(cell);
+            zero_solid_children += f.vf(cell) == Real(1) && a > Real(0);
+            fluid_volume += f.vf(cell)*f.volume();
+            area += a;
+        }
+        checks.require("aligned boundary has zero-volume solid children",zero_solid_children > 0);
+        checks.near("aligned boundary fluid volume",fluid_volume,Real(.5));
+        checks.near("aligned boundary area",area,Real(1));
+        check_cell_aggregation(checks,f,c);
+    }
+    EB2::IndexSpace::pop();
+    Print() << "grid-aligned boundary completed; failures=" << checks.failures << '\n';
+}
+
 template<class IF>
 void run(Checks& checks, std::string const& name, IF const& implicit,
          Vector<IntVect> const& ratios, bool analytic) {
@@ -234,6 +264,7 @@ int main(int argc, char* argv[]) {
             Abort("Unresolved coarse edge was accepted");
         }
         Checks checks;
+        check_aligned_boundary(checks);
         EB2::PlaneIF const plane({AMREX_D_DECL(Real(.04),Real(0),Real(0))},
                                   {AMREX_D_DECL(Real(1),Real(1),Real(1))});
         Vector<IntVect> ratios;

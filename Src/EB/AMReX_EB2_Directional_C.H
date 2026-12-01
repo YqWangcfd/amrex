@@ -154,8 +154,11 @@ int coarsen_directional_geometry (int i, int j, int k, Box const& bx, int ngrow,
                 auto flag = fflag(p);
                 all_regular = all_regular && flag.isRegular();
                 all_covered = all_covered && flag.isCovered();
-                fluid[id] = !flag.isCovered();
-                solid[id] = !flag.isRegular();
+                // A grid-aligned EB can have a single-valued child with
+                // exactly unit fluid fraction.  Its zero-volume solid must
+                // not become a disconnected component in the phase graph.
+                fluid[id] = fvol(p) > 0.0_rt;
+                solid[id] = fvol(p) < 1.0_rt;
                 if (!flag.isRegular() && !flag.isCovered() && !flag.isSingleValued()) {
                     error = directional_unsupported_child;
                 }

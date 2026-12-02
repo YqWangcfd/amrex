@@ -72,6 +72,9 @@ public:
 // public: // for cuda
     int coarsenFromFine (Level& fineLevel, bool fill_boundary);
     int coarsenFromFine (Level& fineLevel, bool fill_boundary, IntVect const& ratio);
+    // NVCC requires the enclosing member of extended device lambdas to be public.
+    int coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
+                             IntVect const& ratio, bool directional);
     void buildCellFlag ();
     void buildCutCellMask (Level const& fine_level);
 
@@ -101,8 +104,6 @@ protected:
 
 private:
     template <typename G> friend class GShopLevel;
-    int coarsenFromFineImpl (Level& fineLevel, bool fill_boundary,
-                             IntVect const& ratio, bool directional);
 
     // Need this function to work around a gcc bug.
     void setRegularLevel () {
